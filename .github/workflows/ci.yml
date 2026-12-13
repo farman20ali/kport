@@ -16,6 +16,13 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         # Min and max supported versions per pyproject.toml requires-python = ">=3.8"
         python-version: ["3.8", "3.12"]
+        exclude:
+          - os: ubuntu-latest
+            python-version: "3.8"
+        include:
+          # actions/python-versions does not publish Python 3.8 for ubuntu-26.04 (ubuntu-latest)
+          - os: ubuntu-24.04
+            python-version: "3.8"
 
     steps:
     - uses: actions/checkout@v7
