@@ -24,9 +24,14 @@ def _load_module(script_name: str):
 
 @pytest.mark.packaging
 def test_winget_render_manifests(tmp_path, monkeypatch):
+    import shutil
+
     publish_winget = _load_module("publish_winget.py")
     dist_winget = tmp_path / "dist" / "winget"
+    winget_dir = tmp_path / "packaging" / "winget"
+    shutil.copytree(REPO_ROOT / "packaging" / "winget", winget_dir)
     monkeypatch.setattr(publish_winget, "DIST_WINGET", dist_winget)
+    monkeypatch.setattr(publish_winget, "WINGET_DIR", winget_dir)
 
     version = "5.1.0"
     test_sha = "B0CB6DF0F3698CD5EEB84041B2AA97AD203DCD30299FEFBB400FB21C596DAEE1"
