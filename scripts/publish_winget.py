@@ -310,12 +310,13 @@ def resolve_sha256(version: str, installer_path: str | None = None, dry_run: boo
 
 # ── Manifest Generation & Validation ──────────────────────────────────────────
 
-DEFAULT_SINGLETON_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+DEFAULT_SINGLETON_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.28.0.schema.json
 PackageIdentifier: AlienHub.kport
 PackageVersion: {version}
 PackageLocale: en-US
 PackageName: kport
 Publisher: Alien Hub
+PrivacyUrl: https://github.com/farman20ali/kport/blob/main/PRIVACY.md
 License: Apache-2.0
 ShortDescription: Cross-platform port inspector and killer
 Installers:
@@ -327,18 +328,18 @@ Installers:
       Silent: /S
       SilentWithProgress: /S
 ManifestType: singleton
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 """
 
-DEFAULT_VERSION_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+DEFAULT_VERSION_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
 PackageIdentifier: AlienHub.kport
 PackageVersion: {version}
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 """
 
-DEFAULT_INSTALLER_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+DEFAULT_INSTALLER_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: AlienHub.kport
 PackageVersion: {version}
 InstallerType: nullsoft
@@ -350,16 +351,17 @@ Installers:
       Silent: /S
       SilentWithProgress: /S
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 """
 
-DEFAULT_LOCALE_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+DEFAULT_LOCALE_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: AlienHub.kport
 PackageVersion: {version}
 PackageLocale: en-US
 Publisher: Alien Hub
 PublisherUrl: https://github.com/farman20ali
 PublisherSupportUrl: https://github.com/farman20ali/kport/issues
+PrivacyUrl: https://github.com/farman20ali/kport/blob/main/PRIVACY.md
 PackageName: kport
 PackageUrl: https://github.com/farman20ali/kport
 License: Apache-2.0
@@ -378,7 +380,7 @@ Tags:
   - developer-tools
 ReleaseNotesUrl: https://github.com/farman20ali/kport/releases/tag/v{version}
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
 """
 
 

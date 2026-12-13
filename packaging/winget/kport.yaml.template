@@ -1,9 +1,10 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.28.0.schema.json
 PackageIdentifier: AlienHub.kport
 PackageVersion: {version}
 PackageLocale: en-US
 PackageName: kport
 Publisher: Alien Hub
+PrivacyUrl: https://github.com/farman20ali/kport/blob/main/PRIVACY.md
 License: Apache-2.0
 ShortDescription: Cross-platform port inspector and killer
 Installers:
@@ -15,4 +16,4 @@ Installers:
       Silent: /S
       SilentWithProgress: /S
 ManifestType: singleton
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
