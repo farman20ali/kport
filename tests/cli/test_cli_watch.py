@@ -101,7 +101,8 @@ def test_kill_help_contains_examples_and_pid_flag(capsys):
     out = capsys.readouterr().out
     assert "Examples:" in out
     assert "kport kill --pid 15768 --yes" in out
-    assert "-p, --pid" in out
+    # Python 3.13+ formats "-p, --pid PID"; Python 3.8-3.12 formats "-p PID, --pid PID"
+    assert "-p, --pid PID" in out or "-p PID, --pid PID" in out
     assert "--force" in out
     assert "--service-aware" in out
 
