@@ -639,6 +639,10 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 
 For questions or commercial inquiries, contact: alienhub.dev@gmail.com
 
+## 🔒 Privacy
+
+`kport` runs locally without telemetry or analytics. See [PRIVACY.md](PRIVACY.md) for full details on local data access, audit log persistence, and MCP client exposure.
+
 ## ⚠️ Important Notes
 
 - **Administrator/sudo privileges**: Killing processes may require elevated privileges on some systems

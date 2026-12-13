@@ -36,6 +36,9 @@ def test_winget_render_manifests(tmp_path, monkeypatch):
     # 1. Verify singleton manifest
     assert singleton_file.exists()
     singleton_text = singleton_file.read_text(encoding="utf-8")
+    assert "winget-manifest.singleton.1.28.0.schema.json" in singleton_text
+    assert "ManifestVersion: 1.28.0" in singleton_text
+    assert "PrivacyUrl: https://github.com/farman20ali/kport/blob/main/PRIVACY.md" in singleton_text
     assert f"PackageVersion: {version}" in singleton_text
     assert "PackageIdentifier: AlienHub.kport" in singleton_text
     assert "InstallerType: nullsoft" in singleton_text
@@ -53,10 +56,38 @@ def test_winget_render_manifests(tmp_path, monkeypatch):
     assert installer_file.exists()
     assert locale_file.exists()
 
+    version_text = version_file.read_text(encoding="utf-8")
+    assert "winget-manifest.version.1.28.0.schema.json" in version_text
+    assert "ManifestVersion: 1.28.0" in version_text
+
     installer_text = installer_file.read_text(encoding="utf-8")
+    assert "winget-manifest.installer.1.28.0.schema.json" in installer_text
+    assert "ManifestVersion: 1.28.0" in installer_text
     assert "InstallerType: nullsoft" in installer_text
     assert test_sha in installer_text
     assert "Silent: /S" in installer_text
+
+    locale_text = locale_file.read_text(encoding="utf-8")
+    assert "winget-manifest.defaultLocale.1.28.0.schema.json" in locale_text
+    assert "ManifestVersion: 1.28.0" in locale_text
+    assert "PrivacyUrl: https://github.com/farman20ali/kport/blob/main/PRIVACY.md" in locale_text
+
+
+@pytest.mark.packaging
+def test_winget_fallback_templates_and_privacy_policy(tmp_path, monkeypatch):
+    publish_winget = _load_module("publish_winget.py")
+    dist_winget = tmp_path / "dist" / "winget"
+    monkeypatch.setattr(publish_winget, "DIST_WINGET", dist_winget)
+    monkeypatch.setattr(publish_winget, "WINGET_DIR", tmp_path / "missing_winget_dir")
+
+    singleton_file, multi_dir = publish_winget.render_manifests("5.3.0", "A" * 64)
+    assert "ManifestVersion: 1.28.0" in singleton_file.read_text(encoding="utf-8")
+    assert "winget-manifest.version.1.28.0.schema.json" in (multi_dir / "AlienHub.kport.yaml").read_text(encoding="utf-8")
+    assert "winget-manifest.installer.1.28.0.schema.json" in (multi_dir / "AlienHub.kport.installer.yaml").read_text(encoding="utf-8")
+    locale_text = (multi_dir / "AlienHub.kport.locale.en-US.yaml").read_text(encoding="utf-8")
+    assert "winget-manifest.defaultLocale.1.28.0.schema.json" in locale_text
+    assert "PrivacyUrl: https://github.com/farman20ali/kport/blob/main/PRIVACY.md" in locale_text
+    assert (REPO_ROOT / "PRIVACY.md").exists()
 
 
 @pytest.mark.packaging
