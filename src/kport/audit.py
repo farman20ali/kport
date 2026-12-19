@@ -161,6 +161,26 @@ def log_service_stop(
     _write(record)
 
 
+def log_swap(
+    port: int,
+    pids: list[int],
+    command: str | None,
+    *,
+    dry_run: bool,
+    success: bool,
+    message: str,
+) -> None:
+    """Record an atomic port swap/reservation attempt."""
+    record = _base(dry_run=dry_run, success=success, message=message)
+    record["action"] = "swap"
+    record["target"] = {
+        "port": port,
+        "pids": pids,
+        "command": command,
+    }
+    _write(record)
+
+
 def read_recent_audit_events(limit: int = 20) -> list[dict[str, Any]]:
     """Return up to limit most recent audit entries from ~/.kport/audit.log (newest first)."""
     if not _LOG_FILE.exists():

@@ -143,3 +143,17 @@ class TestServiceActions:
             res = stop_service("systemd", "nginx.service")
             assert not res.success
             assert "Subprocess execution failed" in res.message
+
+    def test_stop_service_rejects_command_injection(self):
+        with patch("subprocess.run") as mock_run:
+            res_win = stop_service("windows-service", "Spooler; calc.exe")
+            res_unix = stop_service("systemd", "nginx; rm -rf /")
+            res_flag = stop_service("pm2", "--help")
+            mock_run.assert_not_called()
+
+        assert not res_win.success
+        assert "Invalid Windows Service" in res_win.message
+        assert not res_unix.success
+        assert "Invalid service name" in res_unix.message
+        assert not res_flag.success
+        assert "Invalid service name" in res_flag.message

@@ -73,7 +73,7 @@ def sync_version(version: str) -> None:
                 f"\\g<1>{dotted_str}'),",
             )
 
-    # NSIS installer fallback version constant
+    # NSIS installer fallback version constants
     win_nsi = ROOT / "packaging" / "windows" / "installer.nsi"
     if win_nsi.exists():
         replace_once(
@@ -81,6 +81,14 @@ def sync_version(version: str) -> None:
             r'(!define VERSION\s+")[^"]+(")',
             rf'\g<1>{version}\g<2>',
         )
+        m_quad = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
+        if m_quad:
+            q_str = f"{m_quad.group(1)}.{m_quad.group(2)}.{m_quad.group(3)}.0"
+            replace_once(
+                win_nsi,
+                r'(!define VERSION_QUAD\s+")[^"]+(")',
+                rf'\g<1>{q_str}\g<2>',
+            )
 
     # macOS productbuild distribution manifest
     macos_dist = ROOT / "packaging" / "macos" / "distribution.xml"

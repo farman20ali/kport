@@ -116,6 +116,59 @@ class TestSafetyPolicy:
         assert decision.allowed is True
         assert decision.reason == ""
 
+    def test_invalid_non_positive_pids_always_blocked(self):
+        inspector = FakeInspector()
+        for bad_pid in (0, -1, -42):
+            decision = check_safety_policy(8080, [bad_pid], inspector, bypass_safety=True)
+            assert decision.allowed is False
+            assert "Invalid PID" in decision.reason
+
+    def test_self_pid_always_blocked(self):
+        import os
+
+        inspector = FakeInspector()
+        decision = check_safety_policy(8080, [os.getpid()], inspector)
+        assert decision.allowed is False
+        assert "running kport process" in decision.reason
+
+    def test_critical_pid_1_blocked_by_default(self):
+        inspector = FakeInspector(process_info={})
+        decision = check_safety_policy(8080, [1], inspector)
+        assert decision.allowed is False
+        assert "critical OS system PID" in decision.reason
+
+    def test_windows_pid_4_blocked_by_default(self, monkeypatch):
+        import os
+
+        monkeypatch.setattr(os, "name", "nt")
+        inspector = FakeInspector(process_info={})
+        decision = check_safety_policy(8080, [4], inspector)
+        assert decision.allowed is False
+        assert "critical OS system PID" in decision.reason
+
+    def test_expanded_critical_process_names_protected(self):
+        for pname in ("svchost.exe", "System", "launchd", "systemd-journald"):
+            assert pname.lower() in PROTECTED_PROCESS_NAMES
+
+    def test_config_file_cannot_auto_enable_bypass_safety(self):
+        import argparse
+
+        from kport.cli_utils import apply_config_defaults
+
+        args = argparse.Namespace(
+            yes=False,
+            dry_run=False,
+            json=False,
+            debug=False,
+            force=False,
+            bypass_safety=False,
+            graceful_timeout=None,
+            docker_action=None,
+        )
+        apply_config_defaults(args, {"bypass_safety": True, "yes": True})
+        assert args.bypass_safety is False
+        assert args.yes is True
+
 
 @pytest.mark.unit
 class TestResolveProtectedSets:

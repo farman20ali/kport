@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [5.3.1] - 2026-12-19
+
+### Security
+
+- **Critical PID & Self-Protection Guards** (`safety.py`, `inspectors/base.py`, `cli_commands.py`, `mcp_server.py`):
+  - Reject non-positive PIDs (`pid <= 0`) across `check_safety_policy()`, `BaseInspector.kill_pid()`, `BaseInspector.kill_process_tree()`, CLI `handle_kill_pid_cli()`, and MCP `handle_kill_pid()` — preventing `os.kill(0, ...)` process-group kills and `os.kill(-1, ...)` user-wide kills on POSIX.
+  - Block killing `os.getpid()` (the running `kport` process itself) in `check_safety_policy()`, `BaseInspector`, and `kill-process` / MCP `handle_kill_process()`.
+  - Protect critical OS system PIDs (`1` on all platforms and Windows `4`) even when process metadata is unreadable (`get_process_info()` returns `None`).
+- **Expanded Protected OS Processes** (`constants.py`):
+  - Added critical system daemons/processes across Windows (`system`, `system idle process`, `registry`, `memory compression`, `svchost.exe`, `dwm.exe`, `spoolsv.exe`, `fontdrvhost.exe`, `sihost.exe`), macOS (`launchd`, `kernel_task`, `windowserver`, `loginwindow`), and Linux (`systemd-journald`, `systemd-udevd`, `systemd-resolved`, `systemd-logind`, `networkmanager`, `wpa_supplicant`, `udevd`, `journald`).
+- **Prevent Untrusted Config Safety Bypass** (`cli_utils.py`):
+  - `apply_config_defaults()` no longer reads `bypass_safety` from `.kport.json` config files (including project-local `./.kport.json`). Shield overrides require explicit `--bypass-safety` on the CLI.
+- **MCP `swap` & Policy Lock Hardening** (`mcp_server.py`, `cli_commands.py`, `audit.py`):
+  - `handle_swap` in both MCP and CLI now runs safety checks unconditionally even when the target port is currently free, preventing safety-shield bypasses on protected ports such as `22`, `80`, or `443`.
+  - Added `audit.log_swap()` and MCP Docker audit logging (`audit.log_docker_action()`).
+  - Fixed `handle_kill_port()` overwriting an injected `inspector` argument.
+  - Added `KPORT_MCP_RULES_LOCK` environment guard (`1`/`true`/`yes`) so operators can lock MCP v2 safety rules against runtime modification via `set_safety_rules`.
+- **Service & Notification Input Hardening** (`service_actions.py`, `notify.py`):
+  - Validated service names in `stop_service()` against strict allowlists (`_UNIX_SERVICE_RE`, `_WIN_SERVICE_RE`) to block command/flag injection.
+  - Escaped XML entities via `html.escape()` in Windows toast notification titles and messages (`_notify_windows()`).
+
+### Fixed
+
+- **Windows NSIS Installer Hardening** (`packaging/windows/installer.nsi`, `scripts/build_win.py`):
+  - Removed `nsExec::ExecToLog` `powershell.exe -ExecutionPolicy Bypass` execution during install and uninstall; replaced Machine `PATH` updates with a 32 KiB Win32 `System::Call` (`advapi32::Reg*` + `WM_WININICHANGE` broadcast) that preserves long `PATH` entries without spawning PowerShell.
+  - Added PE `VIProductVersion` / `VIAddVersionKey` metadata (`Alien Hub`, `kport Windows Installer`), `SetCompressor /SOLID lzma`, `QuietUninstallString`, and aligned ARP `Publisher` to `Alien Hub`.
+- **Chocolatey Packaging Fixes** (`packaging/chocolatey/tools/chocolateyuninstall.ps1`, `packaging/chocolatey/kport.nuspec.template`):
+  - Fixed quoted `UninstallString` path stripping (`.Trim('"')`), defined `$packageName` and `$softwareName` variables for warning paths, and aligned `<authors>` metadata.
+- **WinGet Manifest Template Alignment** (`packaging/winget/*.template`, `scripts/publish_winget.py`):
+  - Added `Scope: machine`, `InstallModes`, `UpgradeBehavior: install`, `Commands: [kport]`, and `AppsAndFeaturesEntries` alongside schema `1.28.0` and `PrivacyUrl`.
+
+### Added
+
+- **CI Authenticode Code Signing Hook & Guide** (`.github/workflows/build-packages.yml`, `docs/WINDOWS_SIGNING.md`):
+  - Added optional `signtool.exe` signing steps in `build-win` for `kport.exe` and `kport-*-setup.exe` when `WINDOWS_CERT_PFX_B64` and `WINDOWS_CERT_PASSWORD` secrets are configured.
+  - Added `docs/WINDOWS_SIGNING.md` covering SignPath.io (free OSS signing), PFX CI secrets, and Microsoft Security Intelligence (`wdsi/filesubmission`) reputation submission.
+- **Version Sync Enhancement** (`scripts/sync_version.py`):
+  - Also synchronizes `VERSION_QUAD` in `packaging/windows/installer.nsi`.
+
+### Testing
+
+- **459 passed, 1 skipped** (up from 440 in v5.3.0) — **0 failures, 0 ruff lint errors**.
+- Added regression tests for invalid/self/system PIDs, `.kport.json` `bypass_safety` rejection, service-name command injection, Windows toast XML escaping, MCP `swap` free-port safety enforcement, `KPORT_MCP_RULES_LOCK`, and Windows/WinGet/Chocolatey packaging hardening.
+
+---
+
 ## [5.3.0] - 2026-10-25
 
 ### Added

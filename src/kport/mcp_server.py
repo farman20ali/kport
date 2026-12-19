@@ -6,6 +6,7 @@ Incorporates a strict safety shield to prevent AI agents from killing critical s
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
 from typing import Any
@@ -611,6 +612,12 @@ def handle_kill_pid(
     agent_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute kill_pid tool request (destructive) under safety shield validations."""
+    if not isinstance(pid, int) or pid <= 0:
+        return {
+            "success": False,
+            "message": f"Invalid PID {pid}: must be a positive integer.",
+        }
+
     allowed, reason = _check_mcp_safety(
         inspector, action="kill_pid", pids=[pid], agent_id=agent_id
     )
@@ -656,7 +663,7 @@ def handle_kill_process(
     agent_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute kill_process tool request (destructive) under safety shield validations."""
-    pids = inspector.find_pids_by_name(name, exact=exact)
+    pids = [p for p in inspector.find_pids_by_name(name, exact=exact) if p != os.getpid()]
     if not pids:
         return {"success": True, "message": f"No processes found matching '{name}'."}
 
@@ -804,7 +811,7 @@ def handle_kill_port(
     if not (1 <= port <= 65535):
         raise ValueError(f"Port {port} is out of bounds (1-65535)")
 
-    inspector = get_inspector()
+    inspector = inspector or get_inspector()
     pids = inspector.find_pids_on_port(port)
 
     # 2. Unified two-layer safety check
@@ -832,6 +839,14 @@ def handle_kill_port(
             }
         ok, msg = docker_action_on_container(
             m.container_id, docker_action, dry_run=False
+        )
+        audit.log_docker_action(
+            container_id=m.container_id,
+            container_name=m.container_name,
+            action=docker_action,
+            dry_run=False,
+            success=ok,
+            message=msg,
         )
         return {
             "success": ok,
@@ -1114,6 +1129,12 @@ def handle_set_safety_rules(
     allowed_agent_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Replace the active MCP v2 safety rule set."""
+    if os.environ.get("KPORT_MCP_RULES_LOCK", "").strip().lower() in ("1", "true", "yes"):
+        return {
+            "success": False,
+            "message": "MCP safety rules are locked (KPORT_MCP_RULES_LOCK is active).",
+        }
+
     from .mcp_rules import (
         RuleSet,
         load_rules,
@@ -1253,13 +1274,13 @@ def handle_swap(
     docker_hits = docker_mappings_for_host_port(port)
 
     is_occupied = bool(pids or bindings or docker_hits)
-    if is_occupied:
-        allowed, reason = _check_mcp_safety(
-            inspector, action="swap", port=port, pids=pids, agent_id=agent_id
-        )
-        if not allowed:
-            return {"success": False, "port": port, "message": reason}
+    allowed, reason = _check_mcp_safety(
+        inspector, action="swap", port=port, pids=pids, agent_id=agent_id
+    )
+    if not allowed:
+        return {"success": False, "port": port, "message": reason}
 
+    if is_occupied:
         if dry_run:
             return {
                 "success": True,
@@ -1286,6 +1307,14 @@ def handle_swap(
             time.sleep(0.1)
 
         if not freed:
+            audit.log_swap(
+                port=port,
+                pids=pids,
+                command=command,
+                dry_run=False,
+                success=False,
+                message=f"Failed to free port {port} for swap.",
+            )
             return {"success": False, "port": port, "message": f"Failed to free port {port} for swap."}
 
     if dry_run:
@@ -1314,6 +1343,14 @@ def handle_swap(
         holding_sock.close()
         try:
             proc = subprocess.Popen(command, shell=True)
+            audit.log_swap(
+                port=port,
+                pids=pids,
+                command=command,
+                dry_run=False,
+                success=True,
+                message=f"Port {port} swapped and handed over to command (PID {proc.pid}).",
+            )
             return {
                 "success": True,
                 "port": port,
@@ -1322,11 +1359,27 @@ def handle_swap(
                 "message": f"Port {port} swapped and handed over to command.",
             }
         except Exception as e:  # noqa: BLE001
+            audit.log_swap(
+                port=port,
+                pids=pids,
+                command=command,
+                dry_run=False,
+                success=False,
+                message=f"Handover command failed to start: {e}",
+            )
             return {"success": False, "port": port, "message": f"Handover command failed to start: {e}"}
 
     hold_duration = min(max(timeout, 0.1), 30.0)
     time.sleep(hold_duration)
     holding_sock.close()
+    audit.log_swap(
+        port=port,
+        pids=pids,
+        command=None,
+        dry_run=False,
+        success=True,
+        message=f"Port {port} held for {hold_duration}s and successfully released.",
+    )
     return {
         "success": True,
         "port": port,

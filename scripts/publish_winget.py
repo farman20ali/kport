@@ -319,14 +319,22 @@ Publisher: Alien Hub
 PrivacyUrl: https://github.com/farman20ali/kport/blob/main/PRIVACY.md
 License: Apache-2.0
 ShortDescription: Cross-platform port inspector and killer
+Scope: machine
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: /S
+  SilentWithProgress: /S
+UpgradeBehavior: install
+Commands:
+  - kport
 Installers:
   - Architecture: x64
     InstallerType: nullsoft
     InstallerUrl: https://github.com/farman20ali/kport/releases/download/v{version}/kport-{version}-setup.exe
     InstallerSha256: {sha256}
-    InstallerSwitches:
-      Silent: /S
-      SilentWithProgress: /S
 ManifestType: singleton
 ManifestVersion: 1.28.0
 """
@@ -343,13 +351,26 @@ DEFAULT_INSTALLER_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/w
 PackageIdentifier: AlienHub.kport
 PackageVersion: {version}
 InstallerType: nullsoft
+Scope: machine
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: /S
+  SilentWithProgress: /S
+UpgradeBehavior: install
+Commands:
+  - kport
+AppsAndFeaturesEntries:
+  - DisplayName: kport {version}
+    Publisher: Alien Hub
+    DisplayVersion: {version}
+    InstallerType: nullsoft
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/farman20ali/kport/releases/download/v{version}/kport-{version}-setup.exe
     InstallerSha256: {sha256}
-    InstallerSwitches:
-      Silent: /S
-      SilentWithProgress: /S
 ManifestType: installer
 ManifestVersion: 1.28.0
 """
