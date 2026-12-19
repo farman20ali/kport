@@ -4,20 +4,26 @@
 ;
 ;  Produces: kport-<VERSION>-setup.exe
 ;  Installs: kport.exe to $PROGRAMFILES64\kport\
-;  Features: PATH registration, Start Menu, silent install (/S)
+;  Features: Safe long-PATH registration (Win32 API, no PowerShell),
+;            Start Menu, PE VersionInfo, silent install (/S)
 ;
 ;  Build: makensis packaging\windows\installer.nsi
 ; ============================================================
 
 Unicode True
+SetCompressor /SOLID lzma
 
 ; ---- Includes -----------------------------------------------
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "WinMessages.nsh"
 
-; ---- Version (overridden by win_build.py via /DVERSION=x.y.z) ----
+; ---- Version (overridden by build_win.py via /DVERSION=x.y.z) ----
 !ifndef VERSION
-  !define VERSION "5.3.0"
+  !define VERSION "5.3.1"
+!endif
+!ifndef VERSION_QUAD
+  !define VERSION_QUAD "5.3.1.0"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "..\..\dist\win\kport-${VERSION}-setup.exe"
@@ -34,6 +40,17 @@ InstallDirRegKey  HKLM "Software\kport" "InstallDir"
 RequestExecutionLevel admin
 BrandingText      "kport — Cross-platform port inspector and killer"
 
+; ---- PE VersionInfo for kport-setup.exe ---------------------
+VIProductVersion "${VERSION_QUAD}"
+VIAddVersionKey /LANG=1033 "ProductName"      "kport"
+VIAddVersionKey /LANG=1033 "CompanyName"      "Alien Hub"
+VIAddVersionKey /LANG=1033 "FileDescription"  "kport Windows Installer"
+VIAddVersionKey /LANG=1033 "FileVersion"      "${VERSION_QUAD}"
+VIAddVersionKey /LANG=1033 "ProductVersion"   "${VERSION_QUAD}"
+VIAddVersionKey /LANG=1033 "InternalName"     "kport-setup"
+VIAddVersionKey /LANG=1033 "OriginalFilename" "kport-${VERSION}-setup.exe"
+VIAddVersionKey /LANG=1033 "LegalCopyright"   "Copyright (C) 2026 Alien Hub (Farman Ali Ujjan). Apache-2.0."
+
 ; ---- MUI Settings -------------------------------------------
 !define MUI_ABORTWARNING
 !define MUI_ICON "..\..\assets\icons\windows\icon_256_256_ico.ico"
@@ -41,7 +58,7 @@ BrandingText      "kport — Cross-platform port inspector and killer"
 !define MUI_WELCOMEPAGE_TITLE "Install kport ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT  "kport is a cross-platform CLI tool to inspect and kill processes by port.$\r$\n$\r$\nClick Next to install kport ${VERSION}."
 ; NOTE: MUI_FINISHPAGE_RUN intentionally omitted — launching the exe after
-; install causes issues in Chocolatey automated testing (silent /S mode).
+; install causes issues in Chocolatey/WinGet automated testing (silent /S mode).
 !define MUI_FINISHPAGE_LINK     "GitHub: github.com/farman20ali/kport"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/farman20ali/kport"
 
@@ -56,6 +73,212 @@ BrandingText      "kport — Cross-platform port inspector and killer"
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
+
+; ---- Long-PATH Safe Registry Helpers (Win32 API, no PowerShell) ----
+; Uses a 32 KiB UTF-16 buffer via System::Call so PATH values > 1024 chars
+; are never truncated and no external shell/PowerShell process is spawned.
+
+!define ENV_REG_KEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+!define HKEY_LOCAL_MACHINE_INT 0x80000002
+!define KEY_READ_WRITE 0x2001F
+!define REG_EXPAND_SZ_TYPE 2
+!define PATH_BUF_BYTES 32768
+
+Function AddInstDirToMachinePath
+  Push $0 ; hKey
+  Push $1 ; rc / temp
+  Push $2 ; buf ptr
+  Push $3 ; byte size / ptr cursor
+  Push $4 ; reg type / semi ptr
+  Push $5 ; found flag
+  Push $6 ; segment len / end char
+
+  System::Call 'advapi32::RegOpenKeyExW(i ${HKEY_LOCAL_MACHINE_INT}, w "${ENV_REG_KEY}", i 0, i ${KEY_READ_WRITE}, *i .r0) i .r1'
+  ${If} $1 != 0
+    DetailPrint "Warning: Unable to open system Environment key (error $1)."
+    Goto done
+  ${EndIf}
+
+  System::Alloc ${PATH_BUF_BYTES}
+  Pop $2
+  ${If} $2 == 0
+    System::Call 'advapi32::RegCloseKey(i r0)'
+    Goto done
+  ${EndIf}
+
+  StrCpy $3 ${PATH_BUF_BYTES}
+  System::Call 'advapi32::RegQueryValueExW(i r0, w "Path", i 0, *i .r4, i r2, *i r3r3) i .r1'
+
+  ${If} $1 == 2 ; ERROR_FILE_NOT_FOUND
+    System::Call 'kernel32::lstrcpyW(i r2, w "$INSTDIR")'
+    Goto write_val
+  ${ElseIf} $1 != 0
+    DetailPrint "Warning: Unable to query system PATH (error $1)."
+    Goto cleanup
+  ${EndIf}
+
+  ; Check whether $INSTDIR is already present as a ';' token
+  System::Alloc ${PATH_BUF_BYTES}
+  Pop $4
+  ${If} $4 == 0
+    Goto cleanup
+  ${EndIf}
+  System::Call 'kernel32::lstrcpyW(i r4, i r2)'
+
+  StrCpy $5 0 ; found = 0
+  StrCpy $3 $4
+  ${Do}
+    ${If} $3 == 0
+      ${ExitDo}
+    ${EndIf}
+    System::Call 'msvcrt::wcschr(i r3, i 59) i .r6' ; 59 = ';'
+    ${If} $6 != 0
+      System::Call 'kernel32::RtlZeroMemory(i r6, i 2)'
+    ${EndIf}
+    System::Call 'msvcrt::_wcsicmp(i r3, w "$INSTDIR") i .r1'
+    ${If} $1 == 0
+      StrCpy $5 1
+      ${ExitDo}
+    ${EndIf}
+    ${If} $6 == 0
+      ${ExitDo}
+    ${EndIf}
+    IntOp $3 $6 + 2
+  ${Loop}
+  System::Free $4
+
+  ${If} $5 == 1
+    DetailPrint "$INSTDIR is already in system PATH."
+    Goto cleanup
+  ${EndIf}
+
+  System::Call 'kernel32::lstrlenW(i r2) i .r3'
+  ${If} $3 > 16000
+    DetailPrint "Warning: System PATH is too large to safely append."
+    Goto cleanup
+  ${EndIf}
+
+  ${If} $3 > 0
+    ; Append ';' only if existing PATH does not already end with ';'
+    IntOp $4 $3 - 1
+    IntOp $4 $4 * 2
+    IntOp $4 $2 + $4
+    System::Call '*$4(&i2 .r6)'
+    ${If} $6 != 59
+      System::Call 'kernel32::lstrcatW(i r2, w ";")'
+    ${EndIf}
+  ${EndIf}
+  System::Call 'kernel32::lstrcatW(i r2, w "$INSTDIR")'
+
+write_val:
+  System::Call 'kernel32::lstrlenW(i r2) i .r3'
+  IntOp $3 $3 + 1
+  IntOp $3 $3 * 2
+  System::Call 'advapi32::RegSetValueExW(i r0, w "Path", i 0, i ${REG_EXPAND_SZ_TYPE}, i r2, i r3) i .r1'
+  ${If} $1 == 0
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ${Else}
+    DetailPrint "Warning: Failed to update system PATH (error $1)."
+  ${EndIf}
+
+cleanup:
+  System::Free $2
+  System::Call 'advapi32::RegCloseKey(i r0)'
+
+done:
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+Function un.RemoveInstDirFromMachinePath
+  Push $0 ; hKey
+  Push $1 ; rc
+  Push $2 ; src buf
+  Push $3 ; cursor
+  Push $4 ; dst buf
+  Push $5 ; semi ptr
+  Push $6 ; dst len
+
+  System::Call 'advapi32::RegOpenKeyExW(i ${HKEY_LOCAL_MACHINE_INT}, w "${ENV_REG_KEY}", i 0, i ${KEY_READ_WRITE}, *i .r0) i .r1'
+  ${If} $1 != 0
+    Goto done
+  ${EndIf}
+
+  System::Alloc ${PATH_BUF_BYTES}
+  Pop $2
+  System::Alloc ${PATH_BUF_BYTES}
+  Pop $4
+  ${If} $2 == 0
+  ${OrIf} $4 == 0
+    ${If} $2 != 0
+      System::Free $2
+    ${EndIf}
+    ${If} $4 != 0
+      System::Free $4
+    ${EndIf}
+    System::Call 'advapi32::RegCloseKey(i r0)'
+    Goto done
+  ${EndIf}
+
+  StrCpy $3 ${PATH_BUF_BYTES}
+  System::Call 'advapi32::RegQueryValueExW(i r0, w "Path", i 0, i 0, i r2, *i r3r3) i .r1'
+  ${If} $1 != 0
+    Goto cleanup
+  ${EndIf}
+
+  StrCpy $3 $2
+  ${Do}
+    ${If} $3 == 0
+      ${ExitDo}
+    ${EndIf}
+    System::Call 'msvcrt::wcschr(i r3, i 59) i .r5' ; 59 = ';'
+    ${If} $5 != 0
+      System::Call 'kernel32::RtlZeroMemory(i r5, i 2)'
+    ${EndIf}
+    System::Call 'kernel32::lstrlenW(i r3) i .r6'
+    ${If} $6 > 0
+      System::Call 'msvcrt::_wcsicmp(i r3, w "$INSTDIR") i .r1'
+      ${If} $1 != 0
+        System::Call 'kernel32::lstrlenW(i r4) i .r6'
+        ${If} $6 > 0
+          System::Call 'kernel32::lstrcatW(i r4, w ";")'
+        ${EndIf}
+        System::Call 'kernel32::lstrcatW(i r4, i r3)'
+      ${EndIf}
+    ${EndIf}
+    ${If} $5 == 0
+      ${ExitDo}
+    ${EndIf}
+    IntOp $3 $5 + 2
+  ${Loop}
+
+  System::Call 'kernel32::lstrlenW(i r4) i .r3'
+  IntOp $3 $3 + 1
+  IntOp $3 $3 * 2
+  System::Call 'advapi32::RegSetValueExW(i r0, w "Path", i 0, i ${REG_EXPAND_SZ_TYPE}, i r4, i r3) i .r1'
+  ${If} $1 == 0
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ${EndIf}
+
+cleanup:
+  System::Free $4
+  System::Free $2
+  System::Call 'advapi32::RegCloseKey(i r0)'
+
+done:
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 ; ---- Sections -----------------------------------------------
 
@@ -74,13 +297,17 @@ Section "kport Core" SecCore
   WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
                 "DisplayVersion"       "${VERSION}"
   WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
-                "Publisher"            "Farman Ali"
+                "Publisher"            "Alien Hub"
   WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
                 "UninstallString"      '"$INSTDIR\uninstall.exe"'
+  WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
+                "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
                 "InstallLocation"      "$INSTDIR"
   WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
                 "URLInfoAbout"         "https://github.com/farman20ali/kport"
+  WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
+                "HelpLink"             "https://github.com/farman20ali/kport/issues"
   WriteRegStr   HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
                 "DisplayIcon"          "$INSTDIR\kport.exe"
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\kport" \
@@ -97,10 +324,8 @@ Section "kport Core" SecCore
 SectionEnd
 
 Section "Add to System PATH" SecPath
-  ; We use PowerShell to safely update the PATH without hitting the 1024-character NSIS limit,
-  ; which would truncate the user's PATH if it is long.
   DetailPrint "Adding $INSTDIR to system PATH..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$instDir = $\'$INSTDIR$\'; $$path = [System.Environment]::GetEnvironmentVariable($\'PATH$\', $\'Machine$\'); $$paths = $$path -split $\';$\' | ForEach-Object { $$_.Trim() } | Where-Object { $$_ }; if ($$paths -notcontains $$instDir) { $$paths += $$instDir; [System.Environment]::SetEnvironmentVariable($\'PATH$\', ($$paths -join $\';$\'), $\'Machine$\') }"'
+  Call AddInstDirToMachinePath
 SectionEnd
 
 Section "Start Menu Shortcut" SecStartMenu
@@ -120,7 +345,7 @@ SectionEnd
 Section "Uninstall"
   ; Remove from PATH
   DetailPrint "Removing $INSTDIR from system PATH..."
-  nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$instDir = $\'$INSTDIR$\'; $$path = [System.Environment]::GetEnvironmentVariable($\'PATH$\', $\'Machine$\'); $$paths = $$path -split $\';$\' | ForEach-Object { $$_.Trim() } | Where-Object { $$_ -and $$_ -ne $$instDir }; [System.Environment]::SetEnvironmentVariable($\'PATH$\', ($$paths -join $\';$\'), $\'Machine$\')"'
+  Call un.RemoveInstDirFromMachinePath
 
   ; Remove files
   Delete "$INSTDIR\kport.exe"
@@ -137,11 +362,3 @@ Section "Uninstall"
   DeleteRegKey HKLM "Software\kport"
 
 SectionEnd
-
-; ---- Section Descriptions -----------------------------------
-
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore}      "kport.exe — the main executable (required)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecPath}      "Add kport to the System PATH so it works from any terminal"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "Create Start Menu shortcuts for kport"
-!insertmacro MUI_FUNCTION_DESCRIPTION_END

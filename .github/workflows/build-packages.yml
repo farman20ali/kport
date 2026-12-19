@@ -228,8 +228,45 @@ jobs:
         run: |
           echo "C:\Program Files (x86)\NSIS" | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
 
-      - name: Build kport.exe + installer
-        run: python scripts/build_win.py --build
+      - name: Build kport.exe (PyInstaller)
+        run: python scripts/build_win.py --pyinstaller
+
+      - name: Sign kport.exe (optional Authenticode)
+        if: env.WINDOWS_CERT_PFX_B64 != '' && env.WINDOWS_CERT_PASSWORD != ''
+        shell: powershell
+        env:
+          WINDOWS_CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'kport-codesign.pfx'
+          [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:WINDOWS_CERT_PFX_B64))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw 'signtool.exe not found on runner' }
+          & $signtool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 'dist\win\kport.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed for kport.exe' }
+
+      - name: Build Windows installer (NSIS)
+        run: python scripts/build_win.py --nsis
+
+      - name: Sign Windows setup installer (optional Authenticode)
+        if: env.WINDOWS_CERT_PFX_B64 != '' && env.WINDOWS_CERT_PASSWORD != ''
+        shell: powershell
+        env:
+          WINDOWS_CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'kport-codesign.pfx'
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $setupExe = Get-ChildItem 'dist\win\kport-*-setup.exe' | Select-Object -First 1 -ExpandProperty FullName
+          & $signtool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setupExe
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed for setup installer' }
+
+      - name: Clean up signing certificate
+        if: always()
+        shell: powershell
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'kport-codesign.pfx'
+          if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force }
 
       - name: Smoke-test standalone exe
         shell: cmd

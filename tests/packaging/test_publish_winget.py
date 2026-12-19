@@ -96,6 +96,27 @@ def test_winget_fallback_templates_and_privacy_policy(tmp_path, monkeypatch):
 
 
 @pytest.mark.packaging
+def test_winget_installer_template_and_windows_packaging_hardening():
+    installer_tmpl = (REPO_ROOT / "packaging" / "winget" / "AlienHub.kport.installer.yaml.template").read_text(encoding="utf-8")
+    assert "Scope: machine" in installer_tmpl
+    assert "UpgradeBehavior: install" in installer_tmpl
+    assert "- kport" in installer_tmpl
+    assert "AppsAndFeaturesEntries:" in installer_tmpl
+
+    nsi_text = (REPO_ROOT / "packaging" / "windows" / "installer.nsi").read_text(encoding="utf-8")
+    assert "powershell.exe" not in nsi_text.lower()
+    assert "nsexec" not in nsi_text.lower()
+    assert "ExecutionPolicy" not in nsi_text
+    assert "VIProductVersion" in nsi_text
+    assert "SetCompressor /SOLID lzma" in nsi_text
+    assert '"Alien Hub"' in nsi_text
+
+    choco_uninstall = (REPO_ROOT / "packaging" / "chocolatey" / "tools" / "chocolateyuninstall.ps1").read_text(encoding="utf-8")
+    assert "$packageName  = $env:ChocolateyPackageName" in choco_uninstall
+    assert ".Trim('\"')" in choco_uninstall
+
+
+@pytest.mark.packaging
 def test_winget_token_resolution(monkeypatch):
     publish_winget = _load_module("publish_winget.py")
 

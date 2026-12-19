@@ -211,8 +211,39 @@ def check_safety_policy(
             policy_source="default",
         )
 
-    # 3. Process-level protection
+    # 3. Process-level protection (invalid PIDs, self-PID, critical OS PIDs, protected names)
+    current_pid = os.getpid()
     for pid in pids:
+        if not isinstance(pid, int) or pid <= 0:
+            return SafetyDecision(
+                False,
+                (
+                    f"Security Shield Active: Invalid PID {pid} (must be > 0). "
+                    "Action aborted."
+                ),
+                policy_source="default",
+            )
+        if pid == current_pid:
+            return SafetyDecision(
+                False,
+                (
+                    f"Security Shield Active: PID {pid} is the running kport process itself. "
+                    "Action aborted."
+                ),
+                policy_source="default",
+            )
+        is_critical_os_pid = pid == 1 or (os.name == "nt" and pid == 4)
+        if is_critical_os_pid:
+            if bypass_safety:
+                return SafetyDecision(True, "", policy_source="bypass")
+            return SafetyDecision(
+                False,
+                (
+                    f"Security Shield Active: PID {pid} is a critical OS system PID. "
+                    "Action aborted. Use --bypass-safety to override."
+                ),
+                policy_source="default",
+            )
         try:
             info = inspector.get_process_info(pid)
             if info:

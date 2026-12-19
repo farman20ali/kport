@@ -51,6 +51,7 @@ PROTECTED_UDP_PORTS: frozenset[int] = frozenset(
 # Comparison is always case-insensitive.
 PROTECTED_PROCESS_NAMES: frozenset[str] = frozenset(
     {
+        # Linux / Unix core
         "systemd",
         "init",
         "docker",
@@ -60,6 +61,29 @@ PROTECTED_PROCESS_NAMES: frozenset[str] = frozenset(
         "cron",
         "rsyslogd",
         "dbus-daemon",
+        "journald",
+        "udevd",
+        "systemd-journald",
+        "systemd-udevd",
+        "systemd-resolved",
+        "systemd-logind",
+        "networkmanager",
+        "wpa_supplicant",
+        # macOS core
+        "launchd",
+        "kernel_task",
+        "windowserver",
+        "loginwindow",
+        # Windows core
+        "system",
+        "system idle process",
+        "registry",
+        "memory compression",
+        "svchost.exe",
+        "dwm.exe",
+        "spoolsv.exe",
+        "fontdrvhost.exe",
+        "sihost.exe",
         "explorer.exe",
         "lsass.exe",
         "services.exe",

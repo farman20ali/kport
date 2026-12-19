@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict
 from typing import Any
@@ -808,6 +809,14 @@ def handle_inspect_pid_cli(args: argparse.Namespace, inspector: BaseInspector) -
 
 def handle_kill_pid_cli(args: argparse.Namespace, inspector: BaseInspector) -> int:
     pid = args.pid
+    if not isinstance(pid, int) or pid <= 0:
+        msg = f"Invalid PID {pid}: must be a positive integer."
+        if getattr(args, "json", False):
+            print(_json_out(args.command or "kill", {"pid": pid, "success": False, "message": msg}))
+        else:
+            print(colorize(f"Error: {msg}", Colors.RED), file=sys.stderr)
+        return EXIT_INVALID_INPUT
+
     info = inspector.get_process_info(pid)
     if not info:
         if getattr(args, "json", False):
@@ -1152,16 +1161,16 @@ def handle_swap(args: argparse.Namespace, inspector: BaseInspector) -> int:
 
     is_occupied = bool(pids or bindings or docker_hits)
 
-    if is_occupied:
-        # Check safety policy
-        safe, safety_msg = check_safety_policy(port, pids, args, inspector)
-        if not safe:
-            if getattr(args, "json", False):
-                print(_json_out("swap", {"port": port, "success": False, "error": safety_msg}))
-            else:
-                print(colorize(f"Safety Shield: {safety_msg}", Colors.RED), file=sys.stderr)
-            return EXIT_PERMISSION
+    # Always check safety policy before freeing or reserving a port
+    safe, safety_msg = check_safety_policy(port, pids, args, inspector)
+    if not safe:
+        if getattr(args, "json", False):
+            print(_json_out("swap", {"port": port, "success": False, "error": safety_msg}))
+        else:
+            print(colorize(f"Safety Shield: {safety_msg}", Colors.RED), file=sys.stderr)
+        return EXIT_PERMISSION
 
+    if is_occupied:
         # Prompt for confirmation if not yes and not json
         if not getattr(args, "yes", False) and not getattr(args, "json", False):
             who = f"PID {', '.join(map(str, pids))}" if pids else "occupying process"
@@ -1264,6 +1273,14 @@ def handle_swap(args: argparse.Namespace, inspector: BaseInspector) -> int:
 
         # Run handover command
         rc = subprocess.call(cmd_to_run, shell=True)
+        audit.log_swap(
+            port=port,
+            pids=pids,
+            command=cmd_to_run,
+            dry_run=False,
+            success=(rc == 0),
+            message=f"Handover command exited with code {rc}",
+        )
         if getattr(args, "json", False):
             print(_json_out("swap", {"port": port, "success": True, "command": cmd_to_run, "exit_code": rc}))
         return rc
@@ -2296,7 +2313,7 @@ def handle_product_command(args: argparse.Namespace, inspector: BaseInspector) -
 
     if args.command == "kill-process":
         pname = args.name
-        pids = inspector.find_pids_by_name(pname, exact=args.exact)
+        pids = [p for p in inspector.find_pids_by_name(pname, exact=args.exact) if p != os.getpid()]
         if not pids:
             if args.json:
                 print(_json_out("kill-process", {"name": pname, "pids": []}))
@@ -3215,7 +3232,7 @@ def handle_legacy_command(args: argparse.Namespace, inspector: BaseInspector) ->
     # Kill by process name (legacy)
     if args.kill_process:
         pname = args.kill_process
-        pids = inspector.find_pids_by_name(pname, exact=args.exact)
+        pids = [p for p in inspector.find_pids_by_name(pname, exact=args.exact) if p != os.getpid()]
         if not pids:
             if args.json:
                 print(_json_out("kill-process", {"name": pname, "pids": []}))

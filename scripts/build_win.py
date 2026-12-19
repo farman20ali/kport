@@ -184,7 +184,7 @@ def generate_version_txt(version: str) -> None:
         StringTable(
           u'040904B0',
           [
-            StringStruct(u'CompanyName',      u'Farman Ali'),
+            StringStruct(u'CompanyName',      u'Alien Hub'),
             StringStruct(u'FileDescription',  u'kport — Cross-platform port inspector and killer'),
             StringStruct(u'FileVersion',      u'{v_str}'),
             StringStruct(u'InternalName',     u'kport'),
@@ -252,9 +252,15 @@ def build_nsis(version: str, dry_run: bool = False) -> bool:
     out_file = DIST_WIN / f"kport-{version}-setup.exe"
     DIST_WIN.mkdir(parents=True, exist_ok=True)
 
+    version_digits = [int(d) for d in re.findall(r"\d+", version)[:4]]
+    while len(version_digits) < 4:
+        version_digits.append(0)
+    version_quad = ".".join(str(d) for d in version_digits)
+
     cmd = [
         "makensis",
         f"/DVERSION={version}",
+        f"/DVERSION_QUAD={version_quad}",
         f"/DOUTFILE={out_file}",
         f"/DKPORT_EXE={exe_src}",
         str(NSI_FILE),

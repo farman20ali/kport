@@ -469,6 +469,11 @@ class BaseInspector:
         """
         # Gather the full subtree before killing anything: once the root dies
         # the child list may change (children get re-parented to init/PID-1).
+        if not isinstance(pid, int) or pid <= 0:
+            return False, f"Invalid PID {pid}: must be a positive integer."
+        if pid == os.getpid():
+            return False, f"Refusing to kill current kport process (PID {pid})."
+
         children = self.get_child_pids(pid)
 
         killed = []
@@ -563,6 +568,11 @@ class BaseInspector:
         """
         if dry_run:
             return True, "Dry-run: would terminate process"
+
+        if not isinstance(pid, int) or pid <= 0:
+            return False, f"Invalid PID {pid}: must be a positive integer."
+        if pid == os.getpid():
+            return False, f"Refusing to kill current kport process (PID {pid})."
 
         # Stage 1: Graceful SIGTERM
         try:

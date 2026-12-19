@@ -138,3 +138,30 @@ def test_mcp_swap_dry_run():
     assert res["success"] is True
     assert res["dry_run"] is True
     assert "would free and hold" in res["action"]
+
+
+def test_mcp_swap_blocks_protected_port_even_when_free():
+    """Verify handle_swap enforces safety policy on free protected ports."""
+    inspector = MockMcpInspector()
+    res = handle_swap(inspector, 22, command="echo should-not-run", dry_run=False)
+    assert res["success"] is False
+    assert "Protected by Safety Policy" in res["message"]
+
+
+def test_mcp_kill_pid_rejects_non_positive_pid():
+    """Verify handle_kill_pid rejects PIDs <= 0 before signaling."""
+    inspector = MockMcpInspector()
+    for bad_pid in (0, -1):
+        res = handle_kill_pid(inspector, bad_pid)
+        assert res["success"] is False
+        assert "Invalid PID" in res["message"]
+
+
+def test_mcp_set_safety_rules_respects_lock_env(monkeypatch):
+    """Verify KPORT_MCP_RULES_LOCK prevents runtime ruleset weakening."""
+    from kport.mcp_server import handle_set_safety_rules
+
+    monkeypatch.setenv("KPORT_MCP_RULES_LOCK", "1")
+    res = handle_set_safety_rules(preset="dev")
+    assert res["success"] is False
+    assert "locked" in res["message"].lower()

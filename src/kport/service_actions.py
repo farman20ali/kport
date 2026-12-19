@@ -17,9 +17,13 @@ Design constraints:
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+
+_UNIX_SERVICE_RE = re.compile(r"^[A-Za-z0-9_.@:][A-Za-z0-9_.\-@:]*$")
+_WIN_SERVICE_RE = re.compile(r"^[A-Za-z0-9_.@$][A-Za-z0-9_.\-@$: ]*$")
 
 
 @dataclass
@@ -56,8 +60,19 @@ def stop_service(
             dry_run=dry_run,
         )
 
-    # 1. Map manager to shell command
+    # 1. Map manager to shell command (strictly validate service names first)
     cmd_args: list[str] = []
+    if manager in ("systemd", "pm2", "supervisor") and (
+        not service_name or not _UNIX_SERVICE_RE.match(service_name)
+    ):
+        return ServiceActionResult(
+            success=False,
+            manager=manager,
+            service_name=service_name,
+            command_executed="",
+            message=f"Invalid service name '{service_name}' for {manager}.",
+            dry_run=dry_run,
+        )
     if manager == "systemd":
         binary = "systemctl"
         cmd_args = [binary, "stop", service_name]
@@ -77,6 +92,16 @@ def stop_service(
                 service_name=service_name,
                 command_executed="",
                 message="No valid Windows Service names resolved.",
+                dry_run=dry_run,
+            )
+        invalid = [s for s in services if not _WIN_SERVICE_RE.match(s)]
+        if invalid:
+            return ServiceActionResult(
+                success=False,
+                manager=manager,
+                service_name=service_name,
+                command_executed="",
+                message=f"Invalid Windows Service name(s): {', '.join(invalid)}",
                 dry_run=dry_run,
             )
         # Build combined PowerShell Stop-Service string

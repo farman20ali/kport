@@ -4,7 +4,7 @@
     <id>kport</id>
     <version>{VERSION}</version>
     <title>kport - Port Inspector and Killer</title>
-    <authors>Farman Ali</authors>
+    <authors>Alien Hub (Farman Ali)</authors>
     <owners>alienhub</owners>
     <projectUrl>https://github.com/farman20ali/kport</projectUrl>
     <licenseUrl>https://github.com/farman20ali/kport/blob/main/LICENSE</licenseUrl>

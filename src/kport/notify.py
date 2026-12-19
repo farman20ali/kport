@@ -19,6 +19,7 @@ Usage::
 
 from __future__ import annotations
 
+import html
 import platform
 import shutil
 import subprocess
@@ -87,8 +88,8 @@ def _notify_windows(title: str, message: str) -> None:
     if not ps:
         return
 
-    safe_title = title.replace("'", "''")
-    safe_msg = message.replace("'", "''")
+    safe_title = html.escape(title, quote=True).replace("'", "''")
+    safe_msg = html.escape(message, quote=True).replace("'", "''")
 
     script = (
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "

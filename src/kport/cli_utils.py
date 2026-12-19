@@ -457,7 +457,8 @@ def apply_config_defaults(args: argparse.Namespace, cfg: dict[str, Any]) -> None
     _set_bool("json", "json")
     _set_bool("debug", "debug")
     _set_bool("force", "force")
-    _set_bool("bypass_safety", "bypass_safety")
+    # Never auto-enable bypass_safety from config files (especially ./.kport.json);
+    # safety shield overrides must be explicitly requested via --bypass-safety on the CLI.
     _set_num("graceful_timeout", "graceful_timeout")
 
     # Custom safety lists from config
