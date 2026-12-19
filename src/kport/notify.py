@@ -19,10 +19,20 @@ Usage::
 
 from __future__ import annotations
 
-import html
 import platform
 import shutil
 import subprocess
+
+
+def _escape_xml(text: str) -> str:
+    """Escape XML special characters without importing stdlib ``html`` (excluded in PyInstaller builds)."""
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#x27;")
+    )
 
 
 def notify(title: str, message: str) -> None:
@@ -88,8 +98,8 @@ def _notify_windows(title: str, message: str) -> None:
     if not ps:
         return
 
-    safe_title = html.escape(title, quote=True).replace("'", "''")
-    safe_msg = html.escape(message, quote=True).replace("'", "''")
+    safe_title = _escape_xml(title).replace("'", "''")
+    safe_msg = _escape_xml(message).replace("'", "''")
 
     script = (
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
