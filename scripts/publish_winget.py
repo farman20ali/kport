@@ -34,6 +34,7 @@ Requirements:
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import os
 import re
@@ -405,12 +406,29 @@ ManifestVersion: 1.28.0
 """
 
 
-def render_manifests(version: str, sha256_val: str) -> tuple[Path, Path]:
+def render_manifests(
+    version: str,
+    sha256_val: str,
+    sync_repo: bool = False,
+    release_date: str | None = None,
+) -> tuple[Path, Path]:
     """Render singleton and multi-file WinGet manifests into dist/winget/.
+
+    By default writes only to ``dist/winget/`` so tracked files under
+    ``packaging/winget/`` remain clean. Pass ``sync_repo=True`` to also
+    update ``packaging/winget/``.
 
     Returns (singleton_file_path, multi_manifest_directory_path).
     """
     DIST_WINGET.mkdir(parents=True, exist_ok=True)
+    rel_date = release_date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+    def _fill(text: str) -> str:
+        return (
+            text.replace("{version}", version)
+            .replace("{sha256}", sha256_val)
+            .replace("{release_date}", rel_date)
+        )
 
     # 1. Singleton manifest: dist/winget/AlienHub.kport.yaml
     singleton_template = WINGET_DIR / "kport.yaml.template"
@@ -419,9 +437,7 @@ def render_manifests(version: str, sha256_val: str) -> tuple[Path, Path]:
     else:
         raw_singleton = DEFAULT_SINGLETON_TEMPLATE
 
-    singleton_content = (
-        raw_singleton.replace("{version}", version).replace("{sha256}", sha256_val)
-    )
+    singleton_content = _fill(raw_singleton)
     singleton_file = DIST_WINGET / f"{PACKAGE_ID}.yaml"
     singleton_file.write_text(singleton_content, encoding="utf-8")
 
@@ -431,11 +447,12 @@ def render_manifests(version: str, sha256_val: str) -> tuple[Path, Path]:
     multi_dir = DIST_WINGET / "manifests" / first_letter / pub_id / pkg_name / version
     multi_dir.mkdir(parents=True, exist_ok=True)
 
-    # Also write to repo source under packaging/winget/
-    repo_multi_dir = WINGET_DIR / "manifests" / first_letter / pub_id / pkg_name / version
-    repo_multi_dir.mkdir(parents=True, exist_ok=True)
-    repo_singleton_file = WINGET_DIR / f"{PACKAGE_ID}.yaml"
-    repo_singleton_file.write_text(singleton_content, encoding="utf-8")
+    repo_multi_dir: Path | None = None
+    if sync_repo:
+        repo_multi_dir = WINGET_DIR / "manifests" / first_letter / pub_id / pkg_name / version
+        repo_multi_dir.mkdir(parents=True, exist_ok=True)
+        repo_singleton_file = WINGET_DIR / f"{PACKAGE_ID}.yaml"
+        repo_singleton_file.write_text(singleton_content, encoding="utf-8")
 
     templates = [
         (f"{PACKAGE_ID}.yaml.template", f"{PACKAGE_ID}.yaml", DEFAULT_VERSION_TEMPLATE),
@@ -450,12 +467,10 @@ def render_manifests(version: str, sha256_val: str) -> tuple[Path, Path]:
         else:
             tmpl_str = fallback_tmpl
 
-        content = (
-            tmpl_str.replace("{version}", version)
-            .replace("{sha256}", sha256_val)
-        )
+        content = _fill(tmpl_str)
         (multi_dir / out_name).write_text(content, encoding="utf-8")
-        (repo_multi_dir / out_name).write_text(content, encoding="utf-8")
+        if repo_multi_dir is not None:
+            (repo_multi_dir / out_name).write_text(content, encoding="utf-8")
 
     return singleton_file, multi_dir
 
@@ -496,6 +511,44 @@ def check_package_exists_in_winget(package_id: str) -> bool:
     return res.returncode == 0
 
 
+def _format_cmd_masked(cmd: list[str]) -> str:
+    masked: list[str] = []
+    hide_next = False
+    for arg in cmd:
+        if hide_next:
+            masked.append("***")
+            hide_next = False
+        elif arg in ("--token", "-t"):
+            masked.append(arg)
+            hide_next = True
+        else:
+            masked.append(arg)
+    return " ".join(masked)
+
+
+def _warn_if_wingetcreate_outdated() -> None:
+    if not shutil.which("wingetcreate"):
+        return
+    try:
+        res = subprocess.run(
+            ["wingetcreate", "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        out = (res.stdout or res.stderr or "").strip()
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+        if m:
+            ver = tuple(int(x) for x in m.groups())
+            if ver < (1, 28, 0):
+                warn(
+                    f"wingetcreate v{'.'.join(m.groups())} is older than 1.28.0 and may reject 1.28.0 schemas. "
+                    "Upgrade via: winget upgrade Microsoft.WingetCreate"
+                )
+    except OSError:
+        pass
+
+
 def submit_first_time(
     version: str,
     multi_dir: Path,
@@ -509,16 +562,17 @@ def submit_first_time(
         err("wingetcreate CLI not found. Install: winget install Microsoft.WingetCreate")
         return False
 
-    cmd = ["wingetcreate", "submit", str(multi_dir)]
+    _warn_if_wingetcreate_outdated()
+    cmd = ["wingetcreate", "submit", str(multi_dir), "--no-open"]
     if token:
         cmd.extend(["--token", token])
 
     if dry_run:
         print("  [DRY-RUN] Would execute:")
-        print(f"  $ {' '.join(cmd[:3])} --token ***")
+        print(f"  $ {_format_cmd_masked(cmd)}")
         return True
 
-    print(f"  $ {' '.join(cmd[:3])} --token ***")
+    print(f"  $ {_format_cmd_masked(cmd)}")
     res = subprocess.run(cmd, cwd=str(REPO_ROOT), check=False)
     if res.returncode == 0:
         ok(f"Successfully submitted WinGet manifest PR for {PACKAGE_ID} v{version}!")
@@ -533,6 +587,7 @@ def submit_update(
     token: str | None,
     installer_url: str | None = None,
     dry_run: bool = False,
+    release_date: str | None = None,
 ) -> bool:
     """Submit update PR for an existing package in microsoft/winget-pkgs."""
     section(f"Updating WinGet Package ({PACKAGE_ID} v{version})")
@@ -541,11 +596,18 @@ def submit_update(
         err("wingetcreate CLI not found. Install: winget install Microsoft.WingetCreate")
         return False
 
+    _warn_if_wingetcreate_outdated()
     url = installer_url or release_installer_url(version)
+    rel_date = release_date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    notes_url = f"https://github.com/{GITHUB_REPO}/releases/tag/v{version}"
+    # NSIS installers carry an x86 PE stub; pass |x64 so wingetcreate matches the x64 node cleanly.
     cmd = [
         "wingetcreate", "update", PACKAGE_ID,
         "--version", version,
-        "--urls", url,
+        "--urls", f"{url}|x64",
+        "--release-notes-url", notes_url,
+        "--release-date", rel_date,
+        "--no-open",
         "--submit",
     ]
     if token:
@@ -553,10 +615,10 @@ def submit_update(
 
     if dry_run:
         print("  [DRY-RUN] Would execute:")
-        print(f"  $ {' '.join(cmd[:7])} --token ***")
+        print(f"  $ {_format_cmd_masked(cmd)}")
         return True
 
-    print(f"  $ {' '.join(cmd[:7])} --token ***")
+    print(f"  $ {_format_cmd_masked(cmd)}")
     res = subprocess.run(cmd, cwd=str(REPO_ROOT), check=False)
     if res.returncode == 0:
         ok(f"Successfully submitted WinGet update PR for {PACKAGE_ID} v{version}!")
@@ -575,6 +637,7 @@ def publish_winget(
     first_time: bool = False,
     manifest_only: bool = False,
     installer: str | None = None,
+    sync_repo: bool = False,
 ) -> bool:
     """Master WinGet publishing function."""
     auth_token = get_token(token)
@@ -600,12 +663,14 @@ def publish_winget(
         return False
 
     # Render manifests
-    singleton_file, multi_dir = render_manifests(version, sha256_val)
+    singleton_file, multi_dir = render_manifests(version, sha256_val, sync_repo=sync_repo)
     ok(f"Generated singleton manifest  : {singleton_file}")
     ok(f"Generated multi-manifest tree : {multi_dir}")
 
-    # Validate
-    validate_manifests(multi_dir)
+    # Validate (fail fast on invalid manifests)
+    if not validate_manifests(multi_dir):
+        err("Aborting WinGet publication due to manifest validation errors.")
+        return False
 
     if manifest_only:
         ok("Manifests generated and validated. Exiting as --manifest-only was requested.")
@@ -710,6 +775,11 @@ def main() -> int:
     parser.add_argument("--manifest-only", action="store_true", help="Generate local manifests only without submitting")
     parser.add_argument("--validate", action="store_true", help="Run 'winget validate' on generated manifests")
     parser.add_argument("--installer", help="Path to custom setup.exe to compute SHA-256")
+    parser.add_argument(
+        "--sync-repo",
+        action="store_true",
+        help="Also write rendered manifests into packaging/winget/ (disabled by default)",
+    )
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt")
 
     args = parser.parse_args()
@@ -721,7 +791,7 @@ def main() -> int:
         sha = resolve_sha256(args.version, installer_path=args.installer, dry_run=args.dry_run)
         if not sha:
             return 1
-        _, mdir = render_manifests(args.version, sha)
+        _, mdir = render_manifests(args.version, sha, sync_repo=args.sync_repo)
         ok_val = validate_manifests(mdir)
         return 0 if ok_val else 1
 
@@ -734,6 +804,7 @@ def main() -> int:
         first_time=args.first_time,
         manifest_only=args.manifest_only,
         installer=args.installer,
+        sync_repo=args.sync_repo,
     )
     return 0 if success else 1
 

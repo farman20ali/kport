@@ -168,3 +168,70 @@ def test_winget_release_url():
     publish_winget = _load_module("publish_winget.py")
     url = publish_winget.release_installer_url("5.1.0")
     assert url == "https://github.com/farman20ali/kport/releases/download/v5.1.0/kport-5.1.0-setup.exe"
+
+
+@pytest.mark.packaging
+def test_winget_render_does_not_dirty_repo_by_default(tmp_path, monkeypatch):
+    import shutil
+
+    publish_winget = _load_module("publish_winget.py")
+    dist_winget = tmp_path / "dist" / "winget"
+    winget_dir = tmp_path / "packaging" / "winget"
+    shutil.copytree(REPO_ROOT / "packaging" / "winget", winget_dir)
+    monkeypatch.setattr(publish_winget, "DIST_WINGET", dist_winget)
+    monkeypatch.setattr(publish_winget, "WINGET_DIR", winget_dir)
+
+    repo_target = winget_dir / "manifests" / "a" / "AlienHub" / "kport" / "9.9.9"
+    assert not repo_target.exists()
+
+    publish_winget.render_manifests("9.9.9", "A" * 64)
+    assert not repo_target.exists()
+
+    publish_winget.render_manifests("9.9.9", "A" * 64, sync_repo=True)
+    assert (repo_target / "AlienHub.kport.yaml").exists()
+
+
+@pytest.mark.packaging
+def test_winget_publish_aborts_on_validation_failure(tmp_path, monkeypatch):
+    publish_winget = _load_module("publish_winget.py")
+    monkeypatch.setattr(publish_winget, "DIST_WINGET", tmp_path / "dist" / "winget")
+    monkeypatch.setattr(publish_winget, "resolve_sha256", lambda *a, **kw: "B" * 64)
+    monkeypatch.setattr(publish_winget, "validate_manifests", lambda *a, **kw: False)
+
+    called = []
+    monkeypatch.setattr(publish_winget, "submit_update", lambda *a, **kw: called.append("update") or True)
+    monkeypatch.setattr(publish_winget, "submit_first_time", lambda *a, **kw: called.append("first") or True)
+
+    assert publish_winget.publish_winget("5.3.1", token="tok", yes=True, manifest_only=True) is False
+    assert publish_winget.publish_winget("5.3.1", token="tok", yes=True, manifest_only=False) is False
+    assert called == []
+
+
+@pytest.mark.packaging
+def test_winget_submit_update_passes_x64_and_release_metadata(monkeypatch):
+    from unittest.mock import MagicMock
+
+    publish_winget = _load_module("publish_winget.py")
+    monkeypatch.setattr("shutil.which", lambda cmd: "wingetcreate.exe" if cmd == "wingetcreate" else None)
+
+    recorded_cmds = []
+
+    def fake_run(cmd, **kwargs):
+        recorded_cmds.append(cmd)
+        res = MagicMock()
+        res.returncode = 0
+        res.stdout = "1.28.1.0"
+        res.stderr = ""
+        return res
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    ok_res = publish_winget.submit_update("5.3.1", token="secret_tok", release_date="2026-12-19")
+    assert ok_res is True
+
+    update_cmd = next(c for c in recorded_cmds if len(c) > 1 and c[1] == "update")
+    assert "https://github.com/farman20ali/kport/releases/download/v5.3.1/kport-5.3.1-setup.exe|x64" in update_cmd
+    assert "--release-notes-url" in update_cmd
+    assert "https://github.com/farman20ali/kport/releases/tag/v5.3.1" in update_cmd
+    assert "--release-date" in update_cmd
+    assert "2026-12-19" in update_cmd
+    assert "--no-open" in update_cmd
