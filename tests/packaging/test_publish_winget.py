@@ -117,6 +117,34 @@ def test_winget_installer_template_and_windows_packaging_hardening():
 
 
 @pytest.mark.packaging
+def test_src_imports_do_not_use_pyinstaller_excluded_modules():
+    import ast
+
+    spec_text = (REPO_ROOT / "packaging" / "windows" / "kport.spec").read_text(encoding="utf-8")
+    # Parse excludes list literals from kport.spec
+    tree_spec = ast.parse(spec_text)
+    excluded: set[str] = set()
+    for node in ast.walk(tree_spec):
+        if isinstance(node, ast.keyword) and node.arg == "excludes" and isinstance(node.value, ast.List):
+            for elt in node.value.elts:
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                    excluded.add(elt.value)
+
+    assert excluded, "Expected non-empty excludes list in kport.spec"
+
+    for py_file in (REPO_ROOT / "src" / "kport").rglob("*.py"):
+        mod_tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(mod_tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    assert top not in excluded, f"{py_file} imports PyInstaller-excluded module '{top}'"
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                top = node.module.split(".")[0]
+                assert top not in excluded, f"{py_file} imports PyInstaller-excluded module '{top}'"
+
+
+@pytest.mark.packaging
 def test_winget_token_resolution(monkeypatch):
     publish_winget = _load_module("publish_winget.py")
 
