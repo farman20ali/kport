@@ -1,9 +1,5 @@
 $ErrorActionPreference = 'Stop'
 
-# Remove the kport shim that was created by Install-BinFile during installation.
-# This is required by Chocolatey policy when Install-BinFile is used.
-Uninstall-BinFile -Name "kport"
-
 $packageName  = $env:ChocolateyPackageName
 if (-not $packageName) { $packageName = 'kport' }
 $softwareName = 'kport*'
