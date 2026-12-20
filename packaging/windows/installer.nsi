@@ -75,23 +75,24 @@ VIAddVersionKey /LANG=1033 "LegalCopyright"   "Copyright (C) 2026 Alien Hub (Far
 !insertmacro MUI_LANGUAGE "English"
 
 ; ---- Long-PATH Safe Registry Helpers (Win32 API, no PowerShell) ----
-; Uses a 32 KiB UTF-16 buffer via System::Call so PATH values > 1024 chars
-; are never truncated and no external shell/PowerShell process is spawned.
+; Uses a 64 KiB UTF-16 buffer via System::Call (max 32,767 chars + NUL) so
+; PATH values > 1024 chars are never truncated and no external shell is spawned.
 
 !define ENV_REG_KEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 !define HKEY_LOCAL_MACHINE_INT 0x80000002
 !define KEY_READ_WRITE 0x2001F
 !define REG_EXPAND_SZ_TYPE 2
-!define PATH_BUF_BYTES 32768
+!define PATH_BUF_BYTES 65536
+!define PATH_MAX_READ_BYTES 65534
 
 Function AddInstDirToMachinePath
   Push $0 ; hKey
   Push $1 ; rc / temp
   Push $2 ; buf ptr
-  Push $3 ; byte size / ptr cursor
-  Push $4 ; reg type / semi ptr
+  Push $3 ; byte size / ptr cursor / len
+  Push $4 ; scratch buf ptr / tail ptr
   Push $5 ; found flag
-  Push $6 ; segment len / end char
+  Push $6 ; segment end ptr / end char / total len
 
   System::Call 'advapi32::RegOpenKeyExW(i ${HKEY_LOCAL_MACHINE_INT}, w "${ENV_REG_KEY}", i 0, i ${KEY_READ_WRITE}, *i .r0) i .r1'
   ${If} $1 != 0
@@ -106,8 +107,8 @@ Function AddInstDirToMachinePath
     Goto done
   ${EndIf}
 
-  StrCpy $3 ${PATH_BUF_BYTES}
-  System::Call 'advapi32::RegQueryValueExW(i r0, w "Path", i 0, *i .r4, i r2, *i r3r3) i .r1'
+  StrCpy $3 ${PATH_MAX_READ_BYTES}
+  System::Call 'advapi32::RegQueryValueExW(i r0, w "Path", i 0, i 0, i r2, *i r3r3) i .r1'
 
   ${If} $1 == 2 ; ERROR_FILE_NOT_FOUND
     System::Call 'kernel32::lstrcpyW(i r2, w "$INSTDIR")'
@@ -131,11 +132,11 @@ Function AddInstDirToMachinePath
     ${If} $3 == 0
       ${ExitDo}
     ${EndIf}
-    System::Call 'msvcrt::wcschr(i r3, i 59) i .r6' ; 59 = ';'
+    System::Call 'shlwapi::StrChrW(i r3, i 59) i .r6' ; 59 = ';'
     ${If} $6 != 0
       System::Call 'kernel32::RtlZeroMemory(i r6, i 2)'
     ${EndIf}
-    System::Call 'msvcrt::_wcsicmp(i r3, w "$INSTDIR") i .r1'
+    System::Call 'kernel32::lstrcmpiW(i r3, w "$INSTDIR") i .r1'
     ${If} $1 == 0
       StrCpy $5 1
       ${ExitDo}
@@ -153,7 +154,10 @@ Function AddInstDirToMachinePath
   ${EndIf}
 
   System::Call 'kernel32::lstrlenW(i r2) i .r3'
-  ${If} $3 > 16000
+  System::Call 'kernel32::lstrlenW(w "$INSTDIR") i .r6'
+  IntOp $6 $3 + $6
+  IntOp $6 $6 + 2 ; room for ';' + trailing NUL
+  ${If} $6 > 32767
     DetailPrint "Warning: System PATH is too large to safely append."
     Goto cleanup
   ${EndIf}
@@ -199,10 +203,11 @@ Function un.RemoveInstDirFromMachinePath
   Push $0 ; hKey
   Push $1 ; rc
   Push $2 ; src buf
-  Push $3 ; cursor
+  Push $3 ; cursor / byte size
   Push $4 ; dst buf
   Push $5 ; semi ptr
-  Push $6 ; dst len
+  Push $6 ; len
+  Push $7 ; removed flag
 
   System::Call 'advapi32::RegOpenKeyExW(i ${HKEY_LOCAL_MACHINE_INT}, w "${ENV_REG_KEY}", i 0, i ${KEY_READ_WRITE}, *i .r0) i .r1'
   ${If} $1 != 0
@@ -225,25 +230,28 @@ Function un.RemoveInstDirFromMachinePath
     Goto done
   ${EndIf}
 
-  StrCpy $3 ${PATH_BUF_BYTES}
+  StrCpy $3 ${PATH_MAX_READ_BYTES}
   System::Call 'advapi32::RegQueryValueExW(i r0, w "Path", i 0, i 0, i r2, *i r3r3) i .r1'
   ${If} $1 != 0
     Goto cleanup
   ${EndIf}
 
+  StrCpy $7 0 ; removed = 0
   StrCpy $3 $2
   ${Do}
     ${If} $3 == 0
       ${ExitDo}
     ${EndIf}
-    System::Call 'msvcrt::wcschr(i r3, i 59) i .r5' ; 59 = ';'
+    System::Call 'shlwapi::StrChrW(i r3, i 59) i .r5' ; 59 = ';'
     ${If} $5 != 0
       System::Call 'kernel32::RtlZeroMemory(i r5, i 2)'
     ${EndIf}
     System::Call 'kernel32::lstrlenW(i r3) i .r6'
     ${If} $6 > 0
-      System::Call 'msvcrt::_wcsicmp(i r3, w "$INSTDIR") i .r1'
-      ${If} $1 != 0
+      System::Call 'kernel32::lstrcmpiW(i r3, w "$INSTDIR") i .r1'
+      ${If} $1 == 0
+        StrCpy $7 1
+      ${Else}
         System::Call 'kernel32::lstrlenW(i r4) i .r6'
         ${If} $6 > 0
           System::Call 'kernel32::lstrcatW(i r4, w ";")'
@@ -256,6 +264,10 @@ Function un.RemoveInstDirFromMachinePath
     ${EndIf}
     IntOp $3 $5 + 2
   ${Loop}
+
+  ${If} $7 == 0
+    Goto cleanup
+  ${EndIf}
 
   System::Call 'kernel32::lstrlenW(i r4) i .r3'
   IntOp $3 $3 + 1
@@ -271,6 +283,7 @@ cleanup:
   System::Call 'advapi32::RegCloseKey(i r0)'
 
 done:
+  Pop $7
   Pop $6
   Pop $5
   Pop $4

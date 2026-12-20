@@ -107,11 +107,21 @@ def test_winget_installer_template_and_windows_packaging_hardening():
     assert "powershell.exe" not in nsi_text.lower()
     assert "nsexec" not in nsi_text.lower()
     assert "ExecutionPolicy" not in nsi_text
+    assert "ReadRegStr" not in nsi_text
+    assert "RegQueryValueExW" in nsi_text
+    assert "RegSetValueExW" in nsi_text
+    assert "PATH_BUF_BYTES 65536" in nsi_text
+    assert "msvcrt::" not in nsi_text
     assert "VIProductVersion" in nsi_text
     assert "SetCompressor /SOLID lzma" in nsi_text
     assert '"Alien Hub"' in nsi_text
 
+    choco_install = (REPO_ROOT / "packaging" / "chocolatey" / "tools" / "chocolateyinstall.ps1.template").read_text(encoding="utf-8")
+    assert "Install-BinFile" not in choco_install
+    assert "Update-SessionEnvironment" in choco_install
+
     choco_uninstall = (REPO_ROOT / "packaging" / "chocolatey" / "tools" / "chocolateyuninstall.ps1").read_text(encoding="utf-8")
+    assert "Uninstall-BinFile" not in choco_uninstall
     assert "$packageName  = $env:ChocolateyPackageName" in choco_uninstall
     assert ".Trim('\"')" in choco_uninstall
 
