@@ -99,6 +99,15 @@ def sync_version(version: str) -> None:
             rf'\g<1>{version}\g<2>',
         )
 
+    # README version badge
+    readme = ROOT / "README.md"
+    if readme.exists() and "img.shields.io/badge/version-" in readme.read_text(encoding="utf-8"):
+        replace_once(
+            readme,
+            r'(img\.shields\.io/badge/version-)[^-]+(-blue\.svg)',
+            rf'\g<1>{version}\g<2>',
+        )
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync kport version metadata")

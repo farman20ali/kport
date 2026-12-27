@@ -240,8 +240,6 @@ def print_check_results(version: str) -> bool:
 def find_local_installer(version: str) -> Path | None:
     dist_win = REPO_ROOT / "dist" / "win"
     matches = sorted(dist_win.glob(f"kport-{version}-setup.exe"))
-    if not matches:
-        matches = sorted(dist_win.glob("kport-*-setup.exe"))
     return matches[-1] if matches else None
 
 
@@ -374,6 +372,7 @@ Installers:
     InstallerSha256: {sha256}
 ManifestType: installer
 ManifestVersion: 1.28.0
+ReleaseDate: {release_date}
 """
 
 DEFAULT_LOCALE_TEMPLATE = """# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
@@ -549,6 +548,42 @@ def _warn_if_wingetcreate_outdated() -> None:
         pass
 
 
+def _submit_manifest_dir(
+    multi_dir: Path,
+    token: str | None,
+    dry_run: bool = False,
+    pr_title: str | None = None,
+    success_msg: str = "Successfully submitted WinGet manifest PR!",
+    failure_label: str = "wingetcreate submit",
+) -> bool:
+    """Validate tool availability and submit a local manifest directory via wingetcreate."""
+    if not shutil.which("wingetcreate"):
+        err("wingetcreate CLI not found. Install: winget install Microsoft.WingetCreate")
+        return False
+
+    _warn_if_wingetcreate_outdated()
+    cmd = ["wingetcreate", "submit", str(multi_dir), "--no-open"]
+    if pr_title:
+        cmd.extend(["--prtitle", pr_title])
+    if token:
+        cmd.extend(["--token", token])
+
+    masked = _format_cmd_masked(cmd)
+    if dry_run:
+        print("  [DRY-RUN] Would execute:")
+        print(f"  $ {masked}")
+        return True
+
+    print(f"  $ {masked}")
+    res = subprocess.run(cmd, cwd=str(REPO_ROOT), check=False)
+    if res.returncode == 0:
+        ok(success_msg)
+        return True
+
+    err(f"{failure_label} failed with exit code {res.returncode}")
+    return False
+
+
 def submit_first_time(
     version: str,
     multi_dir: Path,
@@ -557,29 +592,13 @@ def submit_first_time(
 ) -> bool:
     """Submit initial onboarding PR to microsoft/winget-pkgs."""
     section(f"Submitting WinGet Initial Package PR ({PACKAGE_ID} v{version})")
-
-    if not shutil.which("wingetcreate"):
-        err("wingetcreate CLI not found. Install: winget install Microsoft.WingetCreate")
-        return False
-
-    _warn_if_wingetcreate_outdated()
-    cmd = ["wingetcreate", "submit", str(multi_dir), "--no-open"]
-    if token:
-        cmd.extend(["--token", token])
-
-    if dry_run:
-        print("  [DRY-RUN] Would execute:")
-        print(f"  $ {_format_cmd_masked(cmd)}")
-        return True
-
-    print(f"  $ {_format_cmd_masked(cmd)}")
-    res = subprocess.run(cmd, cwd=str(REPO_ROOT), check=False)
-    if res.returncode == 0:
-        ok(f"Successfully submitted WinGet manifest PR for {PACKAGE_ID} v{version}!")
-        return True
-
-    err(f"wingetcreate submit failed with exit code {res.returncode}")
-    return False
+    return _submit_manifest_dir(
+        multi_dir,
+        token=token,
+        dry_run=dry_run,
+        success_msg=f"Successfully submitted WinGet manifest PR for {PACKAGE_ID} v{version}!",
+        failure_label="wingetcreate submit",
+    )
 
 
 def submit_update(
@@ -588,44 +607,39 @@ def submit_update(
     installer_url: str | None = None,
     dry_run: bool = False,
     release_date: str | None = None,
+    multi_dir: Path | None = None,
 ) -> bool:
-    """Submit update PR for an existing package in microsoft/winget-pkgs."""
+    """Submit update PR for an existing package in microsoft/winget-pkgs.
+
+    Submits the rendered and validated ``multi_dir`` via ``wingetcreate submit``
+    so ``AppsAndFeaturesEntries`` (``DisplayName`` / ``DisplayVersion``) match
+    the installer and no untracked ``manifests/`` folder is written to the repo.
+    """
     section(f"Updating WinGet Package ({PACKAGE_ID} v{version})")
+    target_dir = multi_dir
+    if target_dir is None:
+        sha256_val = resolve_sha256(version, dry_run=dry_run)
+        if not sha256_val:
+            err("Could not resolve installer SHA-256 checksum for update.")
+            return False
+        _, target_dir = render_manifests(version, sha256_val, release_date=release_date)
+        if installer_url:
+            inst_file = target_dir / f"{PACKAGE_ID}.installer.yaml"
+            inst_file.write_text(
+                inst_file.read_text(encoding="utf-8").replace(
+                    release_installer_url(version), installer_url
+                ),
+                encoding="utf-8",
+            )
 
-    if not shutil.which("wingetcreate"):
-        err("wingetcreate CLI not found. Install: winget install Microsoft.WingetCreate")
-        return False
-
-    _warn_if_wingetcreate_outdated()
-    url = installer_url or release_installer_url(version)
-    rel_date = release_date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-    notes_url = f"https://github.com/{GITHUB_REPO}/releases/tag/v{version}"
-    # NSIS installers carry an x86 PE stub; pass |x64 so wingetcreate matches the x64 node cleanly.
-    cmd = [
-        "wingetcreate", "update", PACKAGE_ID,
-        "--version", version,
-        "--urls", f"{url}|x64",
-        "--release-notes-url", notes_url,
-        "--release-date", rel_date,
-        "--no-open",
-        "--submit",
-    ]
-    if token:
-        cmd.extend(["--token", token])
-
-    if dry_run:
-        print("  [DRY-RUN] Would execute:")
-        print(f"  $ {_format_cmd_masked(cmd)}")
-        return True
-
-    print(f"  $ {_format_cmd_masked(cmd)}")
-    res = subprocess.run(cmd, cwd=str(REPO_ROOT), check=False)
-    if res.returncode == 0:
-        ok(f"Successfully submitted WinGet update PR for {PACKAGE_ID} v{version}!")
-        return True
-
-    err(f"wingetcreate update failed with exit code {res.returncode}")
-    return False
+    return _submit_manifest_dir(
+        target_dir,
+        token=token,
+        dry_run=dry_run,
+        pr_title=f"New version: {PACKAGE_ID} version {version}",
+        success_msg=f"Successfully submitted WinGet update PR for {PACKAGE_ID} v{version}!",
+        failure_label="wingetcreate submit (update)",
+    )
 
 
 def publish_winget(
@@ -705,7 +719,13 @@ def publish_winget(
             print_first_time_guide(version)
         return success
     else:
-        success = submit_update(version, auth_token, installer_url=url, dry_run=dry_run)
+        success = submit_update(
+            version,
+            auth_token,
+            installer_url=url,
+            dry_run=dry_run,
+            multi_dir=multi_dir,
+        )
         if not success:
             warn("Update command failed. If this is actually the first time submitting, try --first-time:")
             info(f"  python scripts/publish_winget.py --publish --first-time --version {version}")

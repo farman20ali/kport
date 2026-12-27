@@ -33,7 +33,7 @@ def test_winget_render_manifests(tmp_path, monkeypatch):
     monkeypatch.setattr(publish_winget, "DIST_WINGET", dist_winget)
     monkeypatch.setattr(publish_winget, "WINGET_DIR", winget_dir)
 
-    version = "5.1.0"
+    version = publish_winget.read_version()
     test_sha = "B0CB6DF0F3698CD5EEB84041B2AA97AD203DCD30299FEFBB400FB21C596DAEE1"
 
     singleton_file, multi_dir = publish_winget.render_manifests(version, test_sha)
@@ -85,7 +85,8 @@ def test_winget_fallback_templates_and_privacy_policy(tmp_path, monkeypatch):
     monkeypatch.setattr(publish_winget, "DIST_WINGET", dist_winget)
     monkeypatch.setattr(publish_winget, "WINGET_DIR", tmp_path / "missing_winget_dir")
 
-    singleton_file, multi_dir = publish_winget.render_manifests("5.3.0", "A" * 64)
+    version = publish_winget.read_version()
+    singleton_file, multi_dir = publish_winget.render_manifests(version, "A" * 64)
     assert "ManifestVersion: 1.28.0" in singleton_file.read_text(encoding="utf-8")
     assert "winget-manifest.version.1.28.0.schema.json" in (multi_dir / "AlienHub.kport.yaml").read_text(encoding="utf-8")
     assert "winget-manifest.installer.1.28.0.schema.json" in (multi_dir / "AlienHub.kport.installer.yaml").read_text(encoding="utf-8")
@@ -176,8 +177,9 @@ def test_winget_token_resolution(monkeypatch):
 @pytest.mark.packaging
 def test_winget_release_url():
     publish_winget = _load_module("publish_winget.py")
-    url = publish_winget.release_installer_url("5.1.0")
-    assert url == "https://github.com/farman20ali/kport/releases/download/v5.1.0/kport-5.1.0-setup.exe"
+    version = publish_winget.read_version()
+    url = publish_winget.release_installer_url(version)
+    assert url == f"https://github.com/farman20ali/kport/releases/download/v{version}/kport-{version}-setup.exe"
 
 
 @pytest.mark.packaging
@@ -212,17 +214,26 @@ def test_winget_publish_aborts_on_validation_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(publish_winget, "submit_update", lambda *a, **kw: called.append("update") or True)
     monkeypatch.setattr(publish_winget, "submit_first_time", lambda *a, **kw: called.append("first") or True)
 
-    assert publish_winget.publish_winget("5.3.1", token="tok", yes=True, manifest_only=True) is False
-    assert publish_winget.publish_winget("5.3.1", token="tok", yes=True, manifest_only=False) is False
+    version = publish_winget.read_version()
+    assert publish_winget.publish_winget(version, token="tok", yes=True, manifest_only=True) is False
+    assert publish_winget.publish_winget(version, token="tok", yes=True, manifest_only=False) is False
     assert called == []
 
 
 @pytest.mark.packaging
-def test_winget_submit_update_passes_x64_and_release_metadata(monkeypatch):
+def test_winget_submit_update_submits_validated_manifests_with_current_arp(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
 
     publish_winget = _load_module("publish_winget.py")
+    monkeypatch.setattr(publish_winget, "DIST_WINGET", tmp_path / "dist" / "winget")
     monkeypatch.setattr("shutil.which", lambda cmd: "wingetcreate.exe" if cmd == "wingetcreate" else None)
+
+    version = publish_winget.read_version()
+    _, multi_dir = publish_winget.render_manifests(version, "C" * 64, release_date="2026-12-27")
+    inst_text = (multi_dir / "AlienHub.kport.installer.yaml").read_text(encoding="utf-8")
+    assert f"DisplayName: kport {version}" in inst_text
+    assert f"DisplayVersion: {version}" in inst_text
+    assert "ReleaseDate: 2026-12-27" in inst_text
 
     recorded_cmds = []
 
@@ -235,13 +246,25 @@ def test_winget_submit_update_passes_x64_and_release_metadata(monkeypatch):
         return res
 
     monkeypatch.setattr("subprocess.run", fake_run)
-    ok_res = publish_winget.submit_update("5.3.1", token="secret_tok", release_date="2026-12-19")
+    ok_res = publish_winget.submit_update(version, token="secret_tok", multi_dir=multi_dir)
     assert ok_res is True
 
-    update_cmd = next(c for c in recorded_cmds if len(c) > 1 and c[1] == "update")
-    assert "https://github.com/farman20ali/kport/releases/download/v5.3.1/kport-5.3.1-setup.exe|x64" in update_cmd
-    assert "--release-notes-url" in update_cmd
-    assert "https://github.com/farman20ali/kport/releases/tag/v5.3.1" in update_cmd
-    assert "--release-date" in update_cmd
-    assert "2026-12-19" in update_cmd
-    assert "--no-open" in update_cmd
+    submit_cmd = next(c for c in recorded_cmds if len(c) > 1 and c[1] == "submit")
+    assert str(multi_dir) in submit_cmd
+    assert "--prtitle" in submit_cmd
+    assert f"New version: AlienHub.kport version {version}" in submit_cmd
+    assert "--no-open" in submit_cmd
+
+
+@pytest.mark.packaging
+def test_winget_find_local_installer_requires_exact_version(tmp_path, monkeypatch):
+    publish_winget = _load_module("publish_winget.py")
+    dist_win = tmp_path / "dist" / "win"
+    dist_win.mkdir(parents=True)
+    older_version = "0.0.1"
+    current_version = publish_winget.read_version()
+    (dist_win / f"kport-{older_version}-setup.exe").write_bytes(b"old")
+    monkeypatch.setattr(publish_winget, "REPO_ROOT", tmp_path)
+
+    assert publish_winget.find_local_installer(current_version) is None
+    assert publish_winget.find_local_installer(older_version) == dist_win / f"kport-{older_version}-setup.exe"
