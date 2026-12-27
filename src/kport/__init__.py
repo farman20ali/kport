@@ -2,7 +2,7 @@
 kport: Cross-platform port inspector and killer package.
 """
 
-__version__ = "5.3.1"
+__version__ = "5.3.2"
 
 from .exceptions import (
     DockerError,
