@@ -20,10 +20,10 @@ SetCompressor /SOLID lzma
 
 ; ---- Version (overridden by build_win.py via /DVERSION=x.y.z) ----
 !ifndef VERSION
-  !define VERSION "5.3.1"
+  !define VERSION "5.3.2"
 !endif
 !ifndef VERSION_QUAD
-  !define VERSION_QUAD "5.3.1.0"
+  !define VERSION_QUAD "5.3.2.0"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "..\..\dist\win\kport-${VERSION}-setup.exe"

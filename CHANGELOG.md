@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [5.3.2] - 2026-12-27
+
+### Fixed
+
+- **Windows NSIS Long-`PATH` Registry Safety** (`packaging/windows/installer.nsi`):
+  - Raised the Win32 `RegQueryValueExW` / `RegSetValueExW` environment buffer from 32 KiB to 64 KiB (`PATH_BUF_BYTES = 65536`, max `32,767` UTF-16 characters + NUL) and capped reads at `PATH_MAX_READ_BYTES` (`65534`) for guaranteed NUL termination.
+  - Checked `strlen(existing) + strlen($INSTDIR) + 2 <= 32767` before appending to machine `Path`.
+  - Replaced `msvcrt::wcschr` and `msvcrt::_wcsicmp` with native `__stdcall` Win32 APIs (`shlwapi::StrChrW` and `kernel32::lstrcmpiW`).
+  - Added a `removed` tracking flag in `un.RemoveInstDirFromMachinePath` so uninstall skips registry writes when `$INSTDIR` is not in `Path`.
+- **Chocolatey Unsigned Shim Removal** (`packaging/chocolatey/tools/chocolateyinstall.ps1.template`, `packaging/chocolatey/tools/chocolateyuninstall.ps1`):
+  - Removed `Install-BinFile` and `Uninstall-BinFile` so Chocolatey no longer places an unsigned shim in `%ChocolateyInstall%\bin\kport.exe` ahead of the NSIS-registered `C:\Program Files\kport` directory; added guarded `Update-SessionEnvironment` in `chocolateyinstall.ps1.template`.
+- **WinGet Publisher Reliability** (`scripts/publish_winget.py`):
+  - Defaulted `render_manifests()` to writing only into `dist/winget/` unless `--sync-repo` is specified, and added `{release_date}` placeholder substitution.
+  - Made `publish_winget()` abort immediately when `validate_manifests()` fails.
+  - Updated `submit_update()` to pass `--urls <url>|x64`, `--release-notes-url`, `--release-date`, and `--no-open`, masked token arguments via `_format_cmd_masked()`, and warned when `wingetcreate` is older than `1.28.0`.
+
+### Testing
+
+- **463 passed, 1 skipped** (up from 459 in v5.3.1) — **0 failures, 0 ruff lint errors**.
+- Expanded `tests/packaging/test_publish_winget.py` with unit tests for WinGet manifest isolation, validation fail-fast, `submit_update()` metadata flags, Chocolatey shim removal, and NSIS 64 KiB `PATH` hardening.
+
+---
+
 ## [5.3.1] - 2026-12-19
 
 ### Security
